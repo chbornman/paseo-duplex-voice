@@ -99,7 +99,7 @@ function ambiguousError(kind: string, query: string, choices: string[]): Error {
 
 function uniqueMatch<T>(matches: T[], kind: string, query: string, describe: (item: T) => string): T {
   if (matches.length === 1) return matches[0];
-  if (matches.length > 1) throw ambiguousError(kind, query, matches.map(describe));
+  if (matches.length > 1) throw ambiguousError(`${kind}s`, query, matches.map(describe));
   throw new Error(`no ${kind} matches '${query}'`);
 }
 
