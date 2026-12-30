@@ -3,6 +3,7 @@ import { z } from "zod";
 
 export const MAX_TOOL_OUTPUT_CHARS = 3000;
 export const MAX_MEMORY_TEXT_CHARS = 2000;
+export const DEFAULT_ENDPOINT = "ws://127.0.0.1:8000/v1/realtime";
 
 export const memoryEntrySchema = z.object({
   id: z.string(),
@@ -47,6 +48,44 @@ export type PendingEvent = z.infer<typeof pendingEventSchema>;
 
 export const voiceStyleSchema = z.enum(["concise", "detailed"]);
 
+export const navigationCommandSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("openAgent"),
+    agentId: z.string().min(1),
+    workspaceId: z.string().min(1).optional(),
+    serverId: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal("openWorkspace"),
+    workspaceId: z.string().min(1),
+    serverId: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal("openTerminal"),
+    workspaceId: z.string().min(1),
+    terminalId: z.string().min(1),
+    serverId: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal("openPanel"),
+    workspaceId: z.string().min(1),
+    panelId: z.string().min(1),
+    params: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
+    serverId: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal("openScreen"),
+    screenId: z.string().min(1),
+    params: z.record(z.string(), z.string()).optional(),
+  }),
+  z.object({
+    type: z.literal("openSettings"),
+    screenId: z.string().min(1),
+  }),
+]);
+
+export type NavigationCommand = z.infer<typeof navigationCommandSchema>;
+
 export const voiceStateSchema = z.object({
   status: z.enum(["stopped", "connecting", "listening", "speaking", "error"]),
   sessionId: z.string().nullable(),
@@ -55,6 +94,7 @@ export const voiceStateSchema = z.object({
   voices: z.array(z.string()).default(["default"]),
   style: voiceStyleSchema,
   endpoint: z.string(),
+  endpointDefault: z.string(),
   unitsSent: z.number().int().nonnegative(),
   pendingEvents: z.number().int().nonnegative(),
   memoryCount: z.number().int().nonnegative(),
@@ -91,6 +131,11 @@ const jsonEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("watchers"), items: z.array(watcherSchema) }),
   z.object({ type: z.literal("event"), event: pendingEventSchema }),
   z.object({ type: z.literal("event_removed"), id: z.string() }),
+  z.object({
+    type: z.literal("command"),
+    commandId: z.string(),
+    command: navigationCommandSchema,
+  }),
   z.object({ type: z.literal("error"), message: z.string() }),
 ]);
 
@@ -169,6 +214,16 @@ export const voicePendingAckRpc = defineRpc({
   name: "voice.pending.ack",
   input: z.object({ id: z.string().min(1) }),
   output: z.object({ removed: z.boolean() }),
+});
+
+export const voiceCommandResultRpc = defineRpc({
+  name: "voice.command.result",
+  input: z.object({
+    commandId: z.string().min(1),
+    ok: z.boolean(),
+    error: z.string().max(500).optional(),
+  }),
+  output: z.object({ accepted: z.boolean() }),
 });
 
 export const voiceEventsSubscription = defineSubscription({

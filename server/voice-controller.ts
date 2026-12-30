@@ -1,6 +1,8 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import type { PluginServerContext } from "@getpaseo/plugin/server";
+import type { PluginServerContext, PluginSettings } from "@getpaseo/plugin/server";
+import { duplexSettings } from "../shared/settings";
+import { DEFAULT_ENDPOINT } from "../shared/voice";
 import type {
   MemoryEntry,
   PendingEvent,
@@ -9,20 +11,28 @@ import type {
   VoiceSnapshot,
   VoiceState,
 } from "../shared/voice";
-import { buildPostAudioInstructions, createSession, listSessions, readRecent, resolveAgent, sendMessage, sessionStatus, closeSession, type PaseoApi, type WatchCondition } from "./paseo-tools";
+import { buildPostAudioInstructions, type PaseoApi, type WatchCondition } from "./paseo-tools";
+import { ConfirmationManager } from "./confirmations";
 import { MiniCPMSession } from "./minicpm";
+import { NavigationBridge } from "./navigation-bridge";
 import { VoiceStore } from "./store";
+import { coreTools } from "./tools/core";
+import { ToolRegistry } from "./tools/registry";
+import type { ToolRuntime } from "./tools/types";
 import { WatcherManager } from "./watchers";
 
 type Subscriber = (event: VoiceEvent) => void;
 
-const DEFAULT_ENDPOINT = "ws://127.0.0.1:8000/v1/realtime";
-
 export class VoiceController {
   private readonly store: VoiceStore;
-  private readonly endpoint: string;
+  private endpointSetting = "";
+  private settingsCleanup: (() => void) | null = null;
   private readonly paseo: PaseoApi;
   private readonly watchers: WatcherManager;
+  private readonly confirmations = new ConfirmationManager();
+  private readonly navigation: NavigationBridge;
+  private readonly tools = new ToolRegistry();
+  private readonly runtime: ToolRuntime;
   private readonly subscribers = new Set<Subscriber>();
   private session: MiniCPMSession | null = null;
   private status: VoiceState["status"] = "stopped";
@@ -31,16 +41,45 @@ export class VoiceController {
   private readonly unitQueue: Uint8Array[] = [];
   private pumping = false;
 
-  constructor(private readonly server: PluginServerContext) {
+  constructor(
+    private readonly server: PluginServerContext,
+    private readonly settings: PluginSettings<typeof duplexSettings.schema>,
+  ) {
     this.store = new VoiceStore(server.dataDir);
-    this.endpoint = process.env.PASEO_DUPLEX_VOICE_ENDPOINT?.trim() || DEFAULT_ENDPOINT;
     this.paseo = server.paseo;
     this.watchers = new WatcherManager(this.store, this.paseo, (watcher) => this.handleWatcherFired(watcher));
+    this.navigation = new NavigationBridge(
+      (commandId, command) => this.emitJson({ type: "command", commandId, command }),
+      () => this.subscribers.size > 0,
+    );
+    this.runtime = {
+      paseo: this.paseo,
+      confirmations: this.confirmations,
+      navigation: this.navigation,
+      remember: (text, tags) => this.remember(text, tags),
+      forget: (id) => this.forget(id),
+      createWatch: (target, condition, note) => this.createWatch(target, condition, note),
+      cancelWatch: (id) => this.cancelWatch(id),
+      memory: () => this.store.memory(),
+      broadcastState: () => this.broadcastState(),
+    };
+    this.tools.register(coreTools(this.runtime));
   }
 
   async init(): Promise<void> {
     await this.store.load();
     await this.refreshVoices();
+    const current = await this.settings.read();
+    if (current.status === "ready") {
+      this.endpointSetting = current.values.endpoint.trim();
+    }
+    this.settingsCleanup = this.settings.subscribe((next) => {
+      if (next.status !== "ready") return;
+      const endpoint = next.values.endpoint.trim();
+      if (endpoint === this.endpointSetting) return;
+      this.endpointSetting = endpoint;
+      this.broadcastState();
+    });
     await this.watchers.restore();
   }
 
@@ -63,8 +102,20 @@ export class VoiceController {
 
   async cleanup(): Promise<void> {
     await this.stop();
+    this.navigation.dispose();
+    this.confirmations.clear();
+    this.settingsCleanup?.();
+    this.settingsCleanup = null;
     await this.watchers.cleanup();
     this.subscribers.clear();
+  }
+
+  private defaultEndpoint(): string {
+    return process.env.PASEO_DUPLEX_VOICE_ENDPOINT?.trim() || DEFAULT_ENDPOINT;
+  }
+
+  private effectiveEndpoint(): string {
+    return this.endpointSetting || this.defaultEndpoint();
   }
 
   getState(): VoiceState {
@@ -77,7 +128,8 @@ export class VoiceController {
       voice: prefs.voice,
       voices: [...this.voices],
       style: prefs.style,
-      endpoint: this.endpoint,
+      endpoint: this.effectiveEndpoint(),
+      endpointDefault: this.defaultEndpoint(),
       unitsSent: this.session?.unitsSent ?? 0,
       pendingEvents: counts.pendingEvents,
       memoryCount: counts.memoryCount,
@@ -200,63 +252,7 @@ export class VoiceController {
   }
 
   private async executeTool(name: string, args: Record<string, unknown>): Promise<string> {
-    const str = (value: unknown): string => (typeof value === "string" ? value : "");
-    const num = (value: unknown, fallback: number): number =>
-      typeof value === "number" && Number.isFinite(value) ? value : fallback;
-    switch (name) {
-      case "paseo_list_sessions":
-        return listSessions(this.paseo);
-      case "paseo_session_status":
-        return sessionStatus(this.paseo, str(args.target));
-      case "paseo_read_recent":
-        return readRecent(this.paseo, str(args.target), num(args.limit, 3));
-      case "paseo_send_message":
-        return sendMessage(this.paseo, str(args.target), str(args.message), str(args.behavior));
-      case "paseo_create_session":
-        return createSession(this.paseo, str(args.prompt), str(args.title), str(args.project));
-      case "paseo_close_session":
-        return closeSession(this.paseo, str(args.target));
-      case "voice_remember": {
-        const entry = await this.remember(str(args.text));
-        return `Remembered [${entry.id}]: ${entry.text}`;
-      }
-      case "voice_recall": {
-        const query = str(args.query).trim().toLowerCase();
-        const matches = this.store
-          .memory()
-          .filter((entry) =>
-            !query ||
-            entry.text.toLowerCase().includes(query) ||
-            entry.tags.some((tag) => tag.toLowerCase().includes(query)),
-          )
-          .slice(-20);
-        if (matches.length === 0) return "No matching remembered notes.";
-        return matches.map((entry) => `- [${entry.id}] ${entry.text}`).join("\n");
-      }
-      case "voice_forget": {
-        const id = str(args.id).trim();
-        if (!id) throw new Error("memory id is empty");
-        const removed = await this.forget(id);
-        return removed ? `Forgot note ${id}.` : `No remembered note with id ${id}.`;
-      }
-      case "voice_watch_session": {
-        const conditionRaw = str(args.condition) || "turn_completed";
-        const condition: WatchCondition =
-          conditionRaw === "assistant_message" || conditionRaw === "idle"
-            ? conditionRaw
-            : "turn_completed";
-        const watcher = await this.createWatch(str(args.target), condition, str(args.note));
-        return `Watching ${watcher.targetName} (${watcher.targetId}) for ${watcher.condition}. Watch ID ${watcher.id}.`;
-      }
-      case "voice_unwatch_session": {
-        const id = str(args.id).trim();
-        if (!id) throw new Error("watcher id is empty");
-        const removed = await this.cancelWatch(id);
-        return removed ? `Cancelled watch ${id}.` : `No active watch with id ${id}.`;
-      }
-      default:
-        throw new Error(`unknown tool '${name}'`);
-    }
+    return await this.tools.execute(name, args);
   }
 
   private async handleWatcherFired(watcher: {
@@ -339,9 +335,10 @@ export class VoiceController {
       this.store.memory(),
       this.store.watchers(),
       this.store.pending(),
+      this.tools.functionDefinitions(),
     );
     const session = new MiniCPMSession(
-      this.endpoint,
+      this.effectiveEndpoint(),
       prompt,
       {
         onStatus: (status, error) => {
@@ -357,6 +354,7 @@ export class VoiceController {
       },
       (name, args) => this.executeTool(name, args),
       voiceReference,
+      this.tools.sessionTools(),
     );
     this.session = session;
     this.status = "connecting";
@@ -386,6 +384,10 @@ export class VoiceController {
     this.error = null;
     this.broadcastState();
     return this.getState();
+  }
+
+  ackCommand(input: { commandId: string; ok: boolean; error?: string }): { accepted: boolean } {
+    return this.navigation.ack(input);
   }
 
   pushUnit(sessionId: string, pcm: Uint8Array): { accepted: boolean; reason?: string } {

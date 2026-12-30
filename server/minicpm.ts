@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { VoiceState } from "../shared/voice";
 import { MAX_TOOL_OUTPUT_CHARS } from "../shared/voice";
-import { SESSION_TOOLS } from "./paseo-tools";
 
 const UNIT_BYTES = 32000;
 const FRAME_BYTES = 1280;
@@ -49,6 +48,7 @@ export class MiniCPMSession {
     private readonly callbacks: MiniCPMCallbacks,
     private readonly executeTool: (name: string, args: Record<string, unknown>) => Promise<string>,
     private readonly voiceReferenceAudio?: { mediaType: string; dataBase64: string },
+    private readonly sessionTools: unknown[] = [],
   ) {}
 
   private setStatus(status: VoiceState["status"], error?: string | null): void {
@@ -250,7 +250,7 @@ export class MiniCPMSession {
     await this.waitForControl((event) => event.type === "session.created", 15000);
     const session: Record<string, unknown> = {
       output_modalities: ["audio"],
-      tools: SESSION_TOOLS,
+      tools: this.sessionTools,
       sglang: {
         post_audio_instructions: this.postAudioInstructions,
         ...(this.voiceReferenceAudio

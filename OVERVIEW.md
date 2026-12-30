@@ -30,8 +30,10 @@ audio API the Duplex Voice screen explains that the build is missing it.
 
 ## Setup
 
-- Point the plugin at a reachable MiniCPM realtime server. The default is a local endpoint on the
-  daemon host; set `PASEO_DUPLEX_VOICE_ENDPOINT` to change it.
+- Point the plugin at a reachable MiniCPM realtime server. On the Duplex Voice screen, enter a
+  `ws://` local endpoint or a `wss://` cloud endpoint under Model endpoint and save it. The
+  default is `ws://127.0.0.1:8000/v1/realtime`, or the `PASEO_DUPLEX_VOICE_ENDPOINT` environment
+  variable when set. Endpoint changes take effect on the next voice session.
 - English is the only voice language offered for now. The server's default English voice works
   without extra setup. To use another English-sounding voice, place a reference WAV at
   `<PASEO_HOME>/plugin-data/paseo-duplex-voice/voices/<name>.wav` and pick that name in the voice

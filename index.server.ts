@@ -1,7 +1,9 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { VoiceController } from "./server/voice-controller";
+import { duplexSettings } from "./shared/settings";
 import {
   voiceAudioPushRpc,
+  voiceCommandResultRpc,
   voiceEventsSubscription,
   voiceMemoryForgetRpc,
   voiceMemoryRememberRpc,
@@ -14,7 +16,8 @@ import {
 } from "./shared/voice";
 
 export default async function contribute(server: PluginServerContext) {
-  const controller = new VoiceController(server);
+  const settings = server.registerSettings(duplexSettings);
+  const controller = new VoiceController(server, settings);
   await controller.init();
 
   server.handle(voiceSessionStartRpc, async (input) => controller.start(input));
@@ -23,6 +26,7 @@ export default async function contribute(server: PluginServerContext) {
     controller.pushUnit(input.sessionId, new Uint8Array(Buffer.from(input.pcmBase64, "base64"))),
   );
   server.handle(voiceSnapshotRpc, () => controller.snapshot());
+  server.handle(voiceCommandResultRpc, (input) => controller.ackCommand(input));
   server.handle(voiceMemoryRememberRpc, (input) =>
     controller.remember(input.text, input.tags ?? []),
   );

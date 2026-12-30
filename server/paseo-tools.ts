@@ -212,187 +212,23 @@ export async function closeSession(paseo: PaseoApi, target: string): Promise<str
   return `Closed Paseo session ${displayName(agent)} (${shortId(agent.id)}).`;
 }
 
-export const TOOL_DEFINITIONS = [
-  {
-    type: "function",
-    function: {
-      name: "paseo_list_sessions",
-      description:
-        "List active Paseo work sessions with short ID, name, status and working directory.",
-      parameters: { type: "object", properties: {} },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "paseo_session_status",
-      description: "Get the status of one Paseo work session.",
-      parameters: {
-        type: "object",
-        properties: { target: { type: "string", description: "Session short ID or name." } },
-        required: ["target"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "paseo_read_recent",
-      description:
-        "Read the last few user and assistant messages from one Paseo work session.",
-      parameters: {
-        type: "object",
-        properties: {
-          target: { type: "string", description: "Session short ID or name." },
-          limit: { type: "integer", description: "Number of messages to return, 1 to 6." },
-        },
-        required: ["target"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "paseo_send_message",
-      description: "Send a message to another Paseo work session.",
-      parameters: {
-        type: "object",
-        properties: {
-          target: { type: "string", description: "Session short ID or name." },
-          message: { type: "string", description: "Message to send." },
-          behavior: {
-            type: "string",
-            enum: ["steer", "queue", "interrupt"],
-            description: "Delivery when the session is busy. Default steer.",
-          },
-        },
-        required: ["target", "message"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "paseo_create_session",
-      description: "Start a new Paseo work session.",
-      parameters: {
-        type: "object",
-        properties: {
-          prompt: { type: "string", description: "Initial task or message for the new session." },
-          title: { type: "string", description: "Short title for the session." },
-          project: {
-            type: "string",
-            description: "Project name or directory to start in. Defaults to the home directory.",
-          },
-        },
-        required: ["prompt"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "paseo_close_session",
-      description: "Close (archive) a Paseo work session. Stops it if running.",
-      parameters: {
-        type: "object",
-        properties: { target: { type: "string", description: "Session short ID or name." } },
-        required: ["target"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "voice_remember",
-      description: "Save a durable note for future voice conversations.",
-      parameters: {
-        type: "object",
-        properties: { text: { type: "string", description: "Fact or preference to remember." } },
-        required: ["text"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "voice_recall",
-      description: "Read remembered notes, optionally filtered by a keyword.",
-      parameters: {
-        type: "object",
-        properties: { query: { type: "string", description: "Optional keyword filter." } },
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "voice_forget",
-      description: "Delete one remembered note by its ID.",
-      parameters: {
-        type: "object",
-        properties: { id: { type: "string", description: "Memory entry ID from voice_recall." } },
-        required: ["id"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "voice_watch_session",
-      description:
-        "Watch a Paseo work session and notify the user when it sends an assistant message, finishes a turn, or becomes idle.",
-      parameters: {
-        type: "object",
-        properties: {
-          target: { type: "string", description: "Session short ID or name." },
-          condition: {
-            type: "string",
-            enum: ["assistant_message", "turn_completed", "idle"],
-            description: "What to wait for. Default turn_completed.",
-          },
-          note: { type: "string", description: "Optional note about what the user is waiting for." },
-        },
-        required: ["target"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "voice_unwatch_session",
-      description: "Cancel a Paseo session watch by its ID.",
-      parameters: {
-        type: "object",
-        properties: { id: { type: "string", description: "Watcher ID from voice_watch_session." } },
-        required: ["id"],
-      },
-    },
-  },
-];
-
-export const SESSION_TOOLS = TOOL_DEFINITIONS.map((tool) => ({
-  type: "function" as const,
-  name: tool.function.name,
-  description: tool.function.description,
-  parameters: tool.function.parameters,
-}));
-
 export function buildPostAudioInstructions(
   style: VoiceState["style"],
   memory: MemoryEntry[],
   watchers: Watcher[],
   pending: PendingEvent[],
+  toolDefinitions: unknown[],
 ): string {
   const lines = [
-    "You can work with Paseo work sessions and voice memory using the tools below.",
+    "You can work with Paseo sessions, questions, tasks, workspaces, terminals, schedules and voice memory using the tools below.",
     "You decide when to send a message to another Paseo session based on the conversation, without waiting for the user to say send. You may also create a new session, close an existing session, or set a watch when the user asks or clearly wants that. Only create, close, or watch a session when it is the user's intent. Only message sessions that exist. If the target is ambiguous, ask which session. After sending, creating, closing, or watching, briefly tell the user what you did and name the session.",
+    "Some actions require explicit confirmation. When a tool returns a pending action, read its summary back to the user and call voice_confirm_action only after the user clearly agrees. Never call voice_confirm_action on your own, and never treat a question or permission card as approved without the user's answer.",
     style === "detailed"
       ? "Give warm, friendly answers in two or three full sentences with helpful detail."
       : "Keep answers brief and direct unless the user asks for detail.",
     "You are provided with function signatures within <tools></tools> XML tags:",
     "<tools>",
-    JSON.stringify(TOOL_DEFINITIONS),
+    JSON.stringify(toolDefinitions),
     "</tools>",
     "",
     "Tool usage guidelines:",

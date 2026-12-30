@@ -1,21 +1,30 @@
-import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { ScrollView } from "@getpaseo/plugin/client/ui";
+import { useSettings, type PluginScreenProps } from "@getpaseo/plugin/client";
+import { ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
+import { duplexSettings } from "../shared/settings";
 import type { DuplexSnapshot, DuplexVoiceController } from "./controller";
 
 export function DuplexVoiceScreen({
   theme,
   layout,
+  navigation,
   controller,
 }: PluginScreenProps & { controller: DuplexVoiceController }) {
   const [snap, setSnap] = useState<DuplexSnapshot>(() => controller.getSnapshot());
+  const settings = useSettings(duplexSettings);
+  const [endpointDraft, setEndpointDraft] = useState(snap.state.endpoint);
 
   useEffect(() => {
     void controller.init();
     setSnap(controller.getSnapshot());
     return controller.subscribe(() => setSnap(controller.getSnapshot()));
   }, [controller]);
+
+  useEffect(() => {
+    controller.attachNavigation(navigation ?? null);
+    return () => controller.attachNavigation(null);
+  }, [controller, navigation]);
 
   const {
     state,
@@ -31,6 +40,10 @@ export function DuplexVoiceScreen({
     muted,
     style,
   } = snap;
+
+  useEffect(() => {
+    setEndpointDraft(state.endpoint);
+  }, [state.endpoint]);
   const styles = useMemo(
     () => ({
       screen: {
@@ -130,6 +143,25 @@ export function DuplexVoiceScreen({
         backgroundColor: theme.colors.accent,
         width: `${Math.min(100, Math.round(volume * 100))}%` as const,
       },
+      input: {
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface2,
+        borderRadius: 8,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
+        color: theme.colors.foreground,
+        fontSize: 13,
+      },
+      hint: { color: theme.colors.foregroundMuted, fontSize: 11 },
+      secondaryButton: {
+        alignSelf: "flex-start" as const,
+        paddingVertical: 8,
+        paddingHorizontal: 12,
+        borderRadius: 8,
+        backgroundColor: theme.colors.surface2,
+      },
+      secondaryButtonText: { color: theme.colors.foreground, fontSize: 13 },
       transcript: { minHeight: 90, maxHeight: 220 },
       smallButton: {
         alignSelf: "flex-start" as const,
@@ -150,6 +182,18 @@ export function DuplexVoiceScreen({
   ).map((id) => ({ id, label: id === "default" ? "English (default)" : id }));
   const errorText = error ?? state.error;
   const hasAudioHost = controller.hasAudioHost;
+  const settingsReady = settings.status === "ready";
+  const savedEndpointOverride = settingsReady ? settings.values.endpoint : "";
+  const endpointLocked = active || busy || settings.saving;
+  const endpointChanged = endpointDraft.trim() !== state.endpoint;
+  const endpointError =
+    settings.saveError ??
+    (settings.status === "invalid" || settings.status === "error" ? settings.error : null);
+
+  const saveEndpoint = async (value: string) => {
+    if (settings.status !== "ready") return;
+    await settings.save({ ...settings.values, endpoint: value.trim() }, settings.revision);
+  };
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
@@ -231,6 +275,46 @@ export function DuplexVoiceScreen({
             <Text style={muted ? styles.muteButtonTextMuted : styles.muteButtonText}>
               {muted ? "Unmute" : "Mute"}
             </Text>
+          </Pressable>
+        </View>
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.label}>Model endpoint</Text>
+        <TextInput
+          value={endpointDraft}
+          onChangeText={setEndpointDraft}
+          editable={!endpointLocked}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          placeholder={state.endpointDefault}
+          accessibilityLabel="Model endpoint"
+          style={styles.input}
+        />
+        <Text style={styles.hint}>
+          Use ws:// for a local model or wss:// for a cloud instance. Applies to the next voice
+          session.
+        </Text>
+        {endpointError ? <Text style={styles.error}>{endpointError}</Text> : null}
+        <View style={styles.row}>
+          <Pressable
+            accessibilityRole="button"
+            disabled={!settingsReady || endpointLocked || !endpointChanged}
+            style={styles.secondaryButton}
+            onPress={() => void saveEndpoint(endpointDraft)}
+          >
+            <Text style={styles.secondaryButtonText}>
+              {settings.saving ? "Saving..." : "Save endpoint"}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            disabled={endpointLocked || !savedEndpointOverride}
+            style={styles.secondaryButton}
+            onPress={() => void settings.reset()}
+          >
+            <Text style={styles.secondaryButtonText}>Use default</Text>
           </Pressable>
         </View>
       </View>

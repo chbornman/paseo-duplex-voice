@@ -1,6 +1,7 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import type {
   MemoryEntry,
+  NavigationCommand,
   PendingEvent,
   VoiceEvent,
   VoiceJsonEvent,
@@ -9,6 +10,7 @@ import type {
 } from "../shared/voice";
 import {
   voiceAudioPushRpc,
+  voiceCommandResultRpc,
   voiceEventsSubscription,
   voicePendingAckRpc,
   voiceSessionStartRpc,
@@ -30,6 +32,11 @@ interface PluginAudioSessionLike {
 
 interface PluginAudioHostLike {
   open(options?: { captureMode?: "conversation" | "dictation" }): Promise<PluginAudioSessionLike>;
+}
+
+interface PluginNavigationLike {
+  openAgent(input: { agentId: string; serverId?: string; focusHost?: boolean }): void;
+  openWorkspace(input: { workspaceId: string; serverId?: string; focusHost?: boolean }): void;
 }
 
 export interface DuplexSnapshot {
@@ -56,6 +63,7 @@ const EMPTY_STATE: VoiceState = {
   voices: ["default"],
   style: "concise",
   endpoint: "",
+  endpointDefault: "ws://127.0.0.1:8000/v1/realtime",
   unitsSent: 0,
   pendingEvents: 0,
   memoryCount: 0,
@@ -110,6 +118,7 @@ export class DuplexVoiceController {
   private unitOffset = 0;
   private initPromise: Promise<void> | null = null;
   private unsubscribe: (() => void) | null = null;
+  private navigation: PluginNavigationLike | null = null;
   private disposed = false;
 
   constructor(private readonly client: PluginClientContext) {
@@ -247,6 +256,10 @@ export class DuplexVoiceController {
     this.handleJsonEvent(event);
   }
 
+  attachNavigation(navigation: PluginNavigationLike | null): void {
+    this.navigation = navigation;
+  }
+
   private handleJsonEvent(event: VoiceJsonEvent): void {
     switch (event.type) {
       case "state":
@@ -289,9 +302,107 @@ export class DuplexVoiceController {
           pending: this.snapshot.pending.filter((item) => item.id !== event.id),
         });
         break;
+      case "command":
+        void this.runNavigationCommand(event.commandId, event.command);
+        break;
       case "error":
         this.patchState({ error: event.message });
         break;
+    }
+  }
+
+  private async runNavigationCommand(
+    commandId: string,
+    command: NavigationCommand,
+  ): Promise<void> {
+    let error: string | null = null;
+    try {
+      await this.executeNavigationCommand(command);
+    } catch (cause) {
+      error = messageOf(cause);
+    }
+    try {
+      await this.client.rpc(voiceCommandResultRpc, {
+        commandId,
+        ok: error === null,
+        ...(error ? { error: error.slice(0, 500) } : {}),
+      });
+    } catch {
+      // The server bridge times out if the acknowledgement cannot be delivered.
+    }
+  }
+
+  private async executeNavigationCommand(command: NavigationCommand): Promise<void> {
+    const navigation = this.navigation;
+    switch (command.type) {
+      case "openAgent": {
+        if (navigation) {
+          navigation.openAgent({
+            agentId: command.agentId,
+            ...(command.serverId ? { serverId: command.serverId } : {}),
+            focusHost: true,
+          });
+          return;
+        }
+        if (command.workspaceId) {
+          this.client
+            .workspaceLayout(command.workspaceId)
+            .open(
+              { panelId: "paseo/agent", params: { agentId: command.agentId } },
+              { intent: "reveal" },
+            );
+          return;
+        }
+        throw new Error("Navigation is unavailable on this Paseo client");
+      }
+      case "openWorkspace": {
+        if (!navigation) throw new Error("Navigation is unavailable on this Paseo client");
+        navigation.openWorkspace({
+          workspaceId: command.workspaceId,
+          ...(command.serverId ? { serverId: command.serverId } : {}),
+          focusHost: true,
+        });
+        return;
+      }
+      case "openTerminal": {
+        if (navigation) {
+          navigation.openWorkspace({
+            workspaceId: command.workspaceId,
+            ...(command.serverId ? { serverId: command.serverId } : {}),
+            focusHost: true,
+          });
+        }
+        this.client
+          .workspaceLayout(command.workspaceId)
+          .open(
+            { panelId: "paseo/terminal", params: { terminalId: command.terminalId } },
+            { intent: "reveal" },
+          );
+        return;
+      }
+      case "openPanel": {
+        if (navigation) {
+          navigation.openWorkspace({
+            workspaceId: command.workspaceId,
+            ...(command.serverId ? { serverId: command.serverId } : {}),
+            focusHost: true,
+          });
+        }
+        this.client.workspaceLayout(command.workspaceId).open(
+          { panelId: command.panelId, params: command.params },
+          { intent: "reveal" },
+        );
+        return;
+      }
+      case "openScreen":
+        this.client.openScreen({
+          screenId: command.screenId,
+          ...(command.params ? { params: command.params } : {}),
+        });
+        return;
+      case "openSettings":
+        this.client.openSettings(command.screenId);
+        return;
     }
   }
 
@@ -427,6 +538,7 @@ export class DuplexVoiceController {
   setVoice(voice: string): void {
     this.patchState({ voice });
   }
+
 
   setMuted(muted: boolean): void {
     if (muted) this.unitBuffer.fill(0);
