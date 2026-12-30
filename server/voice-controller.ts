@@ -41,6 +41,10 @@ export class VoiceController {
   private readonly unitQueue: Uint8Array[] = [];
   private pumping = false;
 
+  private log(type: string, data: Record<string, unknown> = {}): void {
+    console.log(`[duplex] ${JSON.stringify({ type, at: new Date().toISOString(), ...data })}`);
+  }
+
   constructor(
     private readonly server: PluginServerContext,
     private readonly settings: PluginSettings<typeof duplexSettings.schema>,
@@ -235,6 +239,7 @@ export class VoiceController {
     if (status === this.status && error === this.error) return;
     this.status = status;
     this.error = status === "error" ? error : null;
+    this.log("status", { status, error: this.error ?? undefined });
     this.broadcastState();
   }
 
@@ -252,7 +257,20 @@ export class VoiceController {
   }
 
   private async executeTool(name: string, args: Record<string, unknown>): Promise<string> {
-    return await this.tools.execute(name, args);
+    const startedAt = Date.now();
+    try {
+      const result = await this.tools.execute(name, args);
+      this.log("tool", { name, durationMs: Date.now() - startedAt, ok: true });
+      return result;
+    } catch (error) {
+      this.log("tool", {
+        name,
+        durationMs: Date.now() - startedAt,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
   }
 
   private async handleWatcherFired(watcher: {
@@ -299,7 +317,12 @@ export class VoiceController {
         const session = this.session;
         const unit = this.unitQueue.shift()!;
         try {
+          const startedAt = Date.now();
           await session.sendUnit(unit);
+          const durationMs = Date.now() - startedAt;
+          if (durationMs > 1_500) {
+            this.log("slow_unit", { durationMs, unitsSent: session.unitsSent });
+          }
           if (this.session === session) this.broadcastState();
         } catch (error) {
           if (this.session !== session) break;
@@ -360,13 +383,24 @@ export class VoiceController {
     this.status = "connecting";
     this.error = null;
     this.broadcastState();
+    const connectedAt = Date.now();
+    this.log("connect_start", { endpoint: this.effectiveEndpoint() });
     try {
       await session.connect();
+      this.log("connect_ok", {
+        endpoint: this.effectiveEndpoint(),
+        durationMs: Date.now() - connectedAt,
+      });
       if (this.session === session) this.setStatus("listening");
     } catch (error) {
       if (this.session === session) this.session = null;
       await session.close().catch(() => undefined);
       const message = error instanceof Error ? error.message : String(error);
+      this.log("connect_error", {
+        endpoint: this.effectiveEndpoint(),
+        durationMs: Date.now() - connectedAt,
+        error: message,
+      });
       this.setStatus("error", message);
       throw error;
     }
@@ -399,7 +433,10 @@ export class VoiceController {
       return { accepted: false, reason: "voice session is not ready" };
     }
     if (pcm.byteLength === 0) return { accepted: false, reason: "empty audio unit" };
-    if (this.unitQueue.length >= 2) this.unitQueue.shift();
+    if (this.unitQueue.length >= 2) {
+      this.unitQueue.shift();
+      this.log("unit_dropped", { queueDepth: this.unitQueue.length });
+    }
     this.unitQueue.push(new Uint8Array(pcm));
     void this.pump();
     return { accepted: true };

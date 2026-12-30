@@ -116,6 +116,8 @@ export class DuplexVoiceController {
   private sessionId: string | null = null;
   private unitBuffer = new Uint8Array(UNIT_BYTES);
   private unitOffset = 0;
+  private lastVolumeAt = 0;
+  private lastVolume = -1;
   private initPromise: Promise<void> | null = null;
   private unsubscribe: (() => void) | null = null;
   private navigation: PluginNavigationLike | null = null;
@@ -451,6 +453,8 @@ export class DuplexVoiceController {
     const audioHost = this.audioHost;
     this.unitBuffer = new Uint8Array(UNIT_BYTES);
     this.unitOffset = 0;
+    this.lastVolumeAt = 0;
+    this.lastVolume = -1;
     this.patchState({
       busy: true,
       error: null,
@@ -463,9 +467,13 @@ export class DuplexVoiceController {
       const audio = await audioHost.open({ captureMode: "conversation" });
       this.audio = audio;
       audio.onCaptureData((pcm) => this.handleCapture(pcm));
-      audio.onVolume((level) =>
-        this.patchState({ volume: this.snapshot.muted ? 0 : level }),
-      );
+      audio.onVolume((level) => {
+        const now = Date.now();
+        if (now - this.lastVolumeAt < 80 && Math.abs(level - this.lastVolume) < 0.08) return;
+        this.lastVolumeAt = now;
+        this.lastVolume = level;
+        this.patchState({ volume: this.snapshot.muted ? 0 : level });
+      });
       audio.onInterruption((reason) => {
         this.patchState({ error: `Audio interrupted: ${reason}` });
         void this.stop();
