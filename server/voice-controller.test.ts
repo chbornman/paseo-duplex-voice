@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PluginSettings, PluginSettingsState } from "@getpaseo/plugin/server";
+import { duplexSettings } from "../shared/settings";
 import { VoiceController } from "./voice-controller";
+type SettingsSchema = typeof duplexSettings.schema;
 
 let home: string | null = null;
 const previousEndpointEnv = process.env.PASEO_DUPLEX_VOICE_ENDPOINT;
@@ -19,15 +21,15 @@ afterEach(async () => {
 
 function createFakeSettings(initialEndpoint = "") {
   let revision = "rev-1";
-  let listener: ((state: PluginSettingsState<{ endpoint: string }>) => void | Promise<void>) | null =
+  let listener: ((state: PluginSettingsState<SettingsSchema>) => void | Promise<void>) | null =
     null;
-  const state = (endpoint: string): PluginSettingsState<{ endpoint: string }> => ({
+  const state = (endpoint: string): PluginSettingsState<SettingsSchema> => ({
     status: "ready",
     revision,
     values: { endpoint },
   });
   let current = state(initialEndpoint);
-  const settings: PluginSettings<{ endpoint: string }> = {
+  const settings: PluginSettings<SettingsSchema> = {
     read: async () => current,
     subscribe: (next) => {
       listener = next;

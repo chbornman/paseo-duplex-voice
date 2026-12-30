@@ -16,8 +16,12 @@ import { ConfirmationManager } from "./confirmations";
 import { MiniCPMSession } from "./minicpm";
 import { NavigationBridge } from "./navigation-bridge";
 import { VoiceStore } from "./store";
+import { agentTools } from "./tools/agents";
+import { automationTools } from "./tools/automation";
 import { coreTools } from "./tools/core";
+import { navigationTools } from "./tools/navigation";
 import { ToolRegistry } from "./tools/registry";
+import { terminalTools } from "./tools/terminals";
 import type { ToolRuntime } from "./tools/types";
 import { WatcherManager } from "./watchers";
 
@@ -67,7 +71,13 @@ export class VoiceController {
       memory: () => this.store.memory(),
       broadcastState: () => this.broadcastState(),
     };
-    this.tools.register(coreTools(this.runtime));
+    this.tools.register([
+      ...coreTools(this.runtime),
+      ...agentTools(this.runtime),
+      ...navigationTools(this.runtime),
+      ...automationTools(this.runtime),
+      ...terminalTools(this.runtime),
+    ]);
   }
 
   async init(): Promise<void> {
