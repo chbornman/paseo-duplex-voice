@@ -122,10 +122,7 @@ function resolveCandidate<T>(
     const matches = items.filter((item) => tier(item.candidate));
     if (matches.length === 1) return matches[0].value;
     if (matches.length > 1) {
-      const choices = matches
-        .slice(0, 5)
-        .map((item) => `${item.value && describe(item.value)}`)
-        .join("; ");
+      const choices = matches.slice(0, 5).map((item) => describe(item.value)).join("; ");
       throw new Error(
         `multiple ${label}s match '${query}': ${choices}. Ask which one or use the full ID`,
       );
