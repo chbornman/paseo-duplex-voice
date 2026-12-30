@@ -20,6 +20,7 @@ import { agentTools } from "./tools/agents";
 import { automationTools } from "./tools/automation";
 import { coreTools } from "./tools/core";
 import { navigationTools } from "./tools/navigation";
+import { questionTools } from "./tools/questions";
 import { ToolRegistry } from "./tools/registry";
 import { terminalTools } from "./tools/terminals";
 import type { ToolRuntime } from "./tools/types";
@@ -74,6 +75,7 @@ export class VoiceController {
     this.tools.register([
       ...coreTools(this.runtime),
       ...agentTools(this.runtime),
+      ...questionTools(this.runtime),
       ...navigationTools(this.runtime),
       ...automationTools(this.runtime),
       ...terminalTools(this.runtime),
