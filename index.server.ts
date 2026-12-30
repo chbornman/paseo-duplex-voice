@@ -2,6 +2,8 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { VoiceController } from "./server/voice-controller";
 import { duplexSettings } from "./shared/settings";
 import {
+  AUDIO_UNIT_BYTES,
+  decodeAudioPush,
   voiceAudioPushRpc,
   voiceCommandResultRpc,
   voiceEventsSubscription,
@@ -22,9 +24,13 @@ export default async function contribute(server: PluginServerContext) {
 
   server.handle(voiceSessionStartRpc, async (input) => controller.start(input));
   server.handle(voiceSessionStopRpc, async () => controller.stop());
-  server.handle(voiceAudioPushRpc, (input) =>
-    controller.pushUnit(input.sessionId, new Uint8Array(Buffer.from(input.pcmBase64, "base64"))),
-  );
+  server.handle(voiceAudioPushRpc, (input) => {
+    const { sessionId, silent, pcm } = decodeAudioPush(input);
+    return controller.pushUnit(
+      sessionId,
+      silent ? new Uint8Array(AUDIO_UNIT_BYTES) : pcm!,
+    );
+  });
   server.handle(voiceSnapshotRpc, () => controller.snapshot());
   server.handle(voiceCommandResultRpc, (input) => controller.ackCommand(input));
   server.handle(voiceMemoryRememberRpc, (input) =>

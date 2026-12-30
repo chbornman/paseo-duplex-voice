@@ -4,6 +4,82 @@ import { z } from "zod";
 export const MAX_TOOL_OUTPUT_CHARS = 3000;
 export const MAX_MEMORY_TEXT_CHARS = 2000;
 export const DEFAULT_ENDPOINT = "ws://127.0.0.1:8000/v1/realtime";
+export const AUDIO_UNIT_BYTES = 32000;
+
+/**
+ * Audio push wire layout: [sessionId length u8][sessionId ASCII][flags u8][PCM16LE bytes].
+ * Flag bit 0 means the client is muted: the server expands the unit to silence locally, so a
+ * muted client sends only this header instead of a 32 KB PCM unit. The header is 20 bytes for
+ * the generated `voice_...` session ids.
+ */
+export const AUDIO_PUSH_FLAG_SILENT = 1;
+export const MAX_AUDIO_PUSH_SESSION_ID_CHARS = 64;
+export const MAX_AUDIO_PUSH_BYTES = AUDIO_UNIT_BYTES + 2 + MAX_AUDIO_PUSH_SESSION_ID_CHARS;
+
+export function encodeAudioPush(input: {
+  sessionId: string;
+  pcm?: Uint8Array;
+  silent?: boolean;
+}): Uint8Array {
+  const sessionId = input.sessionId;
+  if (
+    sessionId.length === 0 ||
+    sessionId.length > MAX_AUDIO_PUSH_SESSION_ID_CHARS ||
+    !/^[\x21-\x7e]+$/.test(sessionId)
+  ) {
+    throw new Error("invalid audio push session id");
+  }
+  const silent = input.silent === true;
+  const pcm = input.pcm;
+  if (silent) {
+    if (pcm && pcm.byteLength > 0) throw new Error("silent audio push must not carry PCM");
+  } else if (!pcm || pcm.byteLength === 0) {
+    throw new Error("audio push PCM is empty");
+  } else if (pcm.byteLength > AUDIO_UNIT_BYTES) {
+    throw new Error("audio push PCM exceeds one unit");
+  }
+  const payload = new Uint8Array(2 + sessionId.length + (silent ? 0 : (pcm?.byteLength ?? 0)));
+  payload[0] = sessionId.length;
+  for (let index = 0; index < sessionId.length; index += 1) {
+    payload[1 + index] = sessionId.charCodeAt(index);
+  }
+  payload[1 + sessionId.length] = silent ? AUDIO_PUSH_FLAG_SILENT : 0;
+  if (!silent && pcm) payload.set(pcm, 2 + sessionId.length);
+  return payload;
+}
+
+export function decodeAudioPush(payload: Uint8Array): {
+  sessionId: string;
+  silent: boolean;
+  pcm: Uint8Array | null;
+} {
+  if (payload.byteLength < 2) throw new Error("audio push payload is too short");
+  if (payload.byteLength > MAX_AUDIO_PUSH_BYTES) throw new Error("audio push payload is too large");
+  const sessionLength = payload[0];
+  if (sessionLength === 0) throw new Error("audio push session id is empty");
+  if (sessionLength > MAX_AUDIO_PUSH_SESSION_ID_CHARS) {
+    throw new Error("audio push session id is too long");
+  }
+  if (payload.byteLength < 2 + sessionLength) throw new Error("audio push payload is truncated");
+  let sessionId = "";
+  for (let index = 0; index < sessionLength; index += 1) {
+    const code = payload[1 + index];
+    if (code < 0x21 || code > 0x7e) throw new Error("audio push session id is invalid");
+    sessionId += String.fromCharCode(code);
+  }
+  const flags = payload[1 + sessionLength];
+  if ((flags & ~AUDIO_PUSH_FLAG_SILENT) !== 0) throw new Error("audio push flags are invalid");
+  const silent = (flags & AUDIO_PUSH_FLAG_SILENT) !== 0;
+  const pcm = payload.subarray(2 + sessionLength);
+  if (silent) {
+    if (pcm.byteLength !== 0) throw new Error("silent audio push must not carry PCM");
+    return { sessionId, silent: true, pcm: null };
+  }
+  if (pcm.byteLength === 0) throw new Error("audio push PCM is empty");
+  if (pcm.byteLength > AUDIO_UNIT_BYTES) throw new Error("audio push PCM exceeds one unit");
+  if (pcm.byteLength % 2 !== 0) throw new Error("audio push PCM must be whole PCM16 samples");
+  return { sessionId, silent: false, pcm };
+}
 
 export const memoryEntrySchema = z.object({
   id: z.string(),
@@ -161,12 +237,11 @@ export const voiceSessionStopRpc = defineRpc({
 
 export const voiceAudioPushRpc = defineRpc({
   name: "voice.audio.push",
-  input: z.object({
-    sessionId: z.string(),
-    // Plugin RPC arguments are JSON; binary values are only allowed as a whole RPC
-    // input or subscription event, not nested inside an object.
-    pcmBase64: z.string().min(1).max(200_000),
-  }),
+  // A whole RPC input may be a Uint8Array: Paseo carries it as a binary plugin frame, avoiding
+  // JSON and base64 overhead on the microphone path. decodeAudioPush handles the header.
+  input: z
+    .instanceof(Uint8Array)
+    .refine((bytes) => bytes.byteLength <= MAX_AUDIO_PUSH_BYTES, "audio push payload is too large"),
   output: z.object({
     accepted: z.boolean(),
     reason: z.string().optional(),

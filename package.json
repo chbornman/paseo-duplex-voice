@@ -6,6 +6,7 @@
     "paseo-plugin.json",
     "README.md",
     "OVERVIEW.md",
+    "WIRE_EFFICIENCY.md",
     "OVERVIEW.*.md",
     "index.client.ts",
     "index.client.tsx",

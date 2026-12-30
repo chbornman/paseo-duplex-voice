@@ -1,10 +1,21 @@
 import { randomUUID } from "node:crypto";
 import type { VoiceState } from "../shared/voice";
-import { MAX_TOOL_OUTPUT_CHARS } from "../shared/voice";
+import { AUDIO_UNIT_BYTES, MAX_TOOL_OUTPUT_CHARS } from "../shared/voice";
 
-const UNIT_BYTES = 32000;
-const FRAME_BYTES = 1280;
-const FRAMES_PER_UNIT = 25;
+const UNIT_BYTES = AUDIO_UNIT_BYTES;
+
+export function buildAudioAppendEvent(
+  unit: Uint8Array,
+  seq: number,
+  tStartMs: number,
+): string {
+  return JSON.stringify({
+    type: "input_audio_buffer.append",
+    event_id: `audio-${seq}`,
+    audio: Buffer.from(unit).toString("base64"),
+    sglang: { seq, t_start_ms: tStartMs },
+  });
+}
 
 interface ControlEvent {
   type?: string;
@@ -291,18 +302,12 @@ export class MiniCPMSession {
       };
     });
     try {
-      for (let offset = 0; offset < UNIT_BYTES; offset += FRAME_BYTES) {
-        const frame = unit.subarray(offset, offset + FRAME_BYTES);
-        ws.send(
-          JSON.stringify({
-            type: "input_audio_buffer.append",
-            event_id: `audio-${this.seq}`,
-            audio: Buffer.from(frame).toString("base64"),
-            sglang: { seq: this.seq, t_start_ms: this.tMs + offset / 32 },
-          }),
-        );
-        this.seq += 1;
-      }
+      // One append carries the whole 1 s unit. SGLang-Omni accepts any PCM length whose
+      // sequence and media time are contiguous; one frame per unit avoids 25 JSON envelopes
+      // and 24 extra WebSocket frames each second. MiniCPM still requires base64 in its
+      // text-only realtime protocol, so this is the protocol's minimum wire size.
+      ws.send(buildAudioAppendEvent(unit, this.seq, this.tMs));
+      this.seq += 1;
       this.tMs += 1000;
       this.unitsSent += 1;
       await done;

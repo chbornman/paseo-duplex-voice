@@ -5,7 +5,7 @@ microphone and speaker and let the model work with Paseo sessions, questions, pe
 navigation, workspaces, scripts, schedules and terminals.
 
 See [OVERVIEW.md](OVERVIEW.md) for the feature list, safety rules, endpoint setup, voice reference
-clips and data handling.
+clips and data handling, and [WIRE_EFFICIENCY.md](WIRE_EFFICIENCY.md) for the audio byte budget.
 
 ## Requirements
 
