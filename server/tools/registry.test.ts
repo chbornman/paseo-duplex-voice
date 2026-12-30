@@ -39,7 +39,7 @@ describe("Duplex tool registry", () => {
 
     const names = registry.all().map((tool) => tool.name);
     expect(new Set(names).size).toBe(names.length);
-    expect(names).toHaveLength(62);
+    expect(names).toHaveLength(61);
     const promptBytes = Buffer.byteLength(JSON.stringify(registry.functionDefinitions()));
     const sessionBytes = Buffer.byteLength(JSON.stringify(registry.sessionTools()));
     expect(promptBytes).toBeLessThan(80_000);

@@ -293,6 +293,7 @@ export function DuplexVoiceScreen({
           style={styles.input}
         />
         <Text style={styles.hint}>
+          {active || busy ? "Stop the voice session to change it. " : ""}
           Use ws:// for a local model or wss:// for a cloud instance. Applies to the next voice
           session.
         </Text>

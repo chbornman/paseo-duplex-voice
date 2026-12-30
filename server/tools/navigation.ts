@@ -206,7 +206,7 @@ async function resolveTerminal(
   } catch (error) {
     if (messageOf(error).startsWith("no terminal matches")) {
       throw new Error(
-        `${messageOf(error)} in workspace ${displayWorkspaceName(workspace)} (${workspace.id}). Use paseo_list_terminals to see available terminals`,
+        `${messageOf(error)} in workspace ${displayWorkspaceName(workspace)} (${workspace.id}). Use paseo_terminal_list to see available terminals`,
       );
     }
     throw error;
@@ -230,30 +230,6 @@ async function listWorkspaces(paseo: PaseoApi): Promise<string> {
     workspaces.map(
       (workspace) =>
         `- ${workspace.id} | ${displayWorkspaceName(workspace)} | status=${workspace.status ?? "?"} | cwd=${workspaceCwd(workspace)}`,
-    ),
-  );
-}
-
-async function listTerminals(paseo: PaseoApi, workspaceTarget?: string): Promise<string> {
-  const workspace = workspaceTarget?.trim()
-    ? await resolveWorkspace(paseo, workspaceTarget)
-    : undefined;
-  const result = workspace
-    ? { entries: await terminalsInWorkspace(paseo, workspace.id) }
-    : await paseo.terminals.list();
-  const terminals = result.entries ?? [];
-  if (terminals.length === 0) {
-    return workspace
-      ? `No terminals in workspace ${displayWorkspaceName(workspace)} (${workspace.id}).`
-      : "No Paseo terminals.";
-  }
-  return formatList(
-    workspace
-      ? `${terminals.length} terminal(s) in workspace ${displayWorkspaceName(workspace)} (${workspace.id}):`
-      : `${terminals.length} Paseo terminal(s):`,
-    terminals.map(
-      (terminal) =>
-        `- ${terminal.id} | ${displayTerminalName(terminal)} | workspace=${terminal.workspaceId} | cwd=${terminal.cwd}`,
     ),
   );
 }
@@ -309,24 +285,6 @@ export function navigationTools(runtime: ToolRuntime): DuplexTool[] {
         "List active Paseo workspaces with ID, name, status and working directory. Use the IDs to resolve spoken workspace targets.",
       parameters: { type: "object", properties: {} },
       execute: () => attempt("list workspaces", () => listWorkspaces(runtime.paseo)),
-    },
-    {
-      name: "paseo_list_terminals",
-      description:
-        "List Paseo terminals with ID, name, workspace ID and working directory. Optionally limit to one workspace by ID, prefix, name, or cwd.",
-      parameters: {
-        type: "object",
-        properties: {
-          workspace: {
-            type: "string",
-            description: "Optional workspace ID, prefix, name, or cwd to limit terminals to one workspace.",
-          },
-        },
-      },
-      execute: (args) =>
-        attempt("list terminals", () =>
-          listTerminals(runtime.paseo, stringArg(args, "workspace")),
-        ),
     },
     {
       name: "paseo_open_session",

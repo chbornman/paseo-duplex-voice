@@ -201,10 +201,9 @@ function tool(runtime: ToolRuntime, name: string): DuplexTool {
 }
 
 describe("navigationTools", () => {
-  it("registers the eight navigation tools", () => {
+  it("registers the seven navigation tools", () => {
     expect(navigationTools(makeRuntime().runtime).map((entry) => entry.name)).toEqual([
       "paseo_list_workspaces",
-      "paseo_list_terminals",
       "paseo_open_session",
       "paseo_open_workspace",
       "paseo_open_terminal",
@@ -237,18 +236,6 @@ describe("navigationTools", () => {
     );
     expect(clipped.split("\n").filter((line) => line.startsWith("- "))).toHaveLength(20);
     expect(clipped).toContain("... and 2 more.");
-  });
-
-  it("lists terminals, optionally scoped to a resolved workspace", async () => {
-    const { runtime } = makeRuntime();
-    const all = await tool(runtime, "paseo_list_terminals").execute({});
-    expect(all).toContain("3 Paseo terminal(s):");
-    expect(all).toContain("- term-alpha-1 | main shell | workspace=ws-alpha-1234");
-
-    const scoped = await tool(runtime, "paseo_list_terminals").execute({ workspace: "Beta Project" });
-    expect(scoped).toContain("1 terminal(s) in workspace Beta Project (ws-beta-5678):");
-    expect(scoped).toContain("- term-beta-1 | shell | workspace=ws-beta-5678");
-    expect(scoped).not.toContain("term-alpha");
   });
 
   it("opens a session by name and by ID prefix with its workspaceId", async () => {
